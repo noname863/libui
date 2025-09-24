@@ -5,6 +5,10 @@ build/
 # MacOS Cache
 .DS_Store
 
+# clangd
 .cache/
 compile_commands.json
+
+# gf2
+.project.gf
 

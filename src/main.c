@@ -1,20 +1,39 @@
+#include <stdbool.h>
 #include <stdio.h>
+#include <stdlib.h>
+#include <assert.h>
 #include <SDL3/SDL_error.h>
 #include <SDL3/SDL_events.h>
 #include <SDL3/SDL_init.h>
-#include <SDL3/SDL_keycode.h>
 #include <SDL3/SDL_video.h>
 #include <SDL3/SDL_render.h>
+#include <SDL3/SDL_surface.h>
 #include <SDL3/SDL_main.h>
-#include <SDL3_ttf/SDL_ttf.h>
+#define STB_RECT_PACK_IMPLEMENTATION
+#include <stb/stb_rect_pack.h>
+/* #include "arena.h" */
 
-#define UNUSED(val) (void)val
+/* allocation functions for stb */
+/* void* STBTT_malloc(size_t size, void* userData)
+{
+    assert(userData && "MemArena wan't passed to stb");
+
+    return allocate_on_arena((MemArena*)userData, size);
+}
+
+void STBTT_free(void* ptr, void* userData)
+{
+    (void)ptr; (void)userData;
+} */
+
+#define STB_TRUETYPE_IMPLEMENTATION
+#include <stb/stb_truetype.h>
+/* #include <SDL3_ttf/SDL_ttf.h> */
 
 typedef struct
 {
     int x;
     int y;
-
 } UI_Pos;
 
 typedef struct
@@ -54,8 +73,8 @@ typedef enum
 
 mouse_button sdl_to_ui_button(Uint8 sdl_mouse_button)
 {
-    // Specifically created mouse_button enum to
-    // easily convert from one to another
+    /* Specifically created mouse_button enum to
+    easily convert from one to another */
     return 1 << (sdl_mouse_button - 1);
 }
 
@@ -158,9 +177,75 @@ bool poll_events(UI_MouseState* mouse_state)
     return should_exit;
 }
 
+unsigned char* read_file(const char* filename)
+{
+    FILE* file = fopen(filename, "rb");
+    if (!file)
+    {
+        puts("Failed to open file");
+        return NULL;
+    }
+
+    fseek(file, 0, SEEK_END);
+    long file_length = ftell(file);
+    fseek(file, 0, SEEK_SET);
+
+    unsigned char* file_data = malloc(file_length);
+    while (file_length)
+    {
+        file_length -= fread(file_data, 1, file_length, file);
+    }
+   
+    fclose(file);
+
+    return file_data;
+}
+
+void sdl_render_one_line(SDL_Renderer* renderer, SDL_Texture* font_texture,
+    stbtt_fontinfo* font_info, float font_scale, char* text, stbtt_packedchar* packed_chars)
+{
+    int len = strlen(text);
+    int i = 0;
+    float cursor_x = 0;
+    float cursor_y = 40;
+
+    for (; i < len; ++i)
+    {
+        int char_idx = text[i] - 32;
+
+        stbtt_aligned_quad res;
+        stbtt_GetPackedQuad(packed_chars, 512, 512, char_idx, &cursor_x, &cursor_y, &res, 0);
+        
+        SDL_FRect dest_rect;
+        dest_rect.x = res.x0;
+        dest_rect.y = res.y0;
+        dest_rect.w = res.x1 - res.x0;
+        dest_rect.h = res.y1 - res.y0;
+
+        SDL_FRect texture_rect;
+        texture_rect.x = res.s0 * 512;
+        texture_rect.y = res.t0 * 512;
+        texture_rect.w = (res.s1 - res.s0) * 512;
+        texture_rect.h = (res.t1 - res.t0) * 512;
+
+        if (i > 0)
+        {
+            cursor_x += font_scale * (float)(stbtt_GetCodepointKernAdvance(font_info, text[i], text[i - 1]));
+        }
+
+        /*
+        Ideally, we would gather mesh with ferticies and uvs to render everything
+        But for now, using sdl
+        */
+
+        SDL_RenderTexture(renderer, font_texture, &texture_rect, &dest_rect);
+    }
+   
+}
+
 int main(int argc, char** argv)
 {
-    UNUSED(argc); UNUSED(argv);
+    (void)argc; (void)argv;
 
     SDLContext sdl_context;
     if (init_sdl(&sdl_context) == -1)
@@ -168,14 +253,82 @@ int main(int argc, char** argv)
         return -1;
     }
 
-    TTF_Init();
-    // TTF_OpenFont(, float ptsize)
+    /* MemArena arena;
+    if (!init_default_arena(&arena))
+    {
+        puts("Failed to allocate memory arena");
+        return -1;
+    } */
 
-    // const static UI_color default_color = {255, 0, 0, 255};
-    // const static UI_color hover_color = {255, 0, 0, 255};
-    // const static UI_color click_color = {255, 0, 0, 255};
+    stbtt_pack_context pack_ctx;
+    /* for now, simplest possible atlas*/
 
-    // UI_color button_color = default_color;
+    unsigned char pixels[512*512];
+    stbtt_PackBegin(&pack_ctx, pixels, 512, 512, 0, 1, NULL);
+    /*
+    for now, using my personal global path to open font. Later we will
+    request font from user, or provide default embedded in the library
+    */
+
+    unsigned char* fontdata = read_file("/home/pavel/Projects/libui/font/DejaVuSans.ttf");
+    if (!fontdata)
+    {
+        puts("Failed to read font");
+        return -1;
+    }
+
+    stbtt_packedchar packed_chars[96];
+
+    stbtt_fontinfo font_info;
+    stbtt_InitFont(&font_info, fontdata, stbtt_GetFontOffsetForIndex(fontdata, 0));
+
+    float font_size = 40.0f;
+    if (!stbtt_PackFontRange(&pack_ctx, fontdata, 0, font_size, 32, 96, packed_chars))
+    {
+        /* failed to pack font */
+        puts("Failed to pack font");
+        return -1;
+    }
+    float font_scale = stbtt_ScaleForPixelHeight(&font_info, font_size);
+
+    stbtt_PackEnd(&pack_ctx);
+
+    unsigned int font_surface_pixels[512*512];
+
+    int i = 0;
+    for (;i < (int)sizeof(pixels); ++i)
+    {
+        unsigned int pixel = pixels[i];
+        font_surface_pixels[i] = (pixel << 24) | (pixel << 16) | (pixel << 8) | 255u;
+    }
+    
+    SDL_Surface* font_surface = SDL_CreateSurfaceFrom(512, 512,
+        SDL_PIXELFORMAT_RGBA8888, font_surface_pixels, 512 * sizeof(font_surface_pixels[0]));
+
+    if (!font_surface)
+    {
+        puts("Failed to create surface from font pixels");
+        puts(SDL_GetError());
+        return -1;
+    }
+
+    SDL_Texture* font_texture = SDL_CreateTextureFromSurface(sdl_context.renderer, font_surface);
+    if (!font_texture)
+    {
+        puts("Failed to create texture from font surface");
+        puts(SDL_GetError());
+        return -1;
+    }
+
+    /*
+    TTF_OpenFont(, float ptsize)
+
+    const static UI_color default_color = {255, 0, 0, 255};
+    const static UI_color hover_color = {255, 0, 0, 255};
+    const static UI_color click_color = {255, 0, 0, 255};
+
+    UI_color button_color = default_color;
+    */
 
     UI_MouseState mouse_state;
     
@@ -191,14 +344,17 @@ int main(int argc, char** argv)
         SDL_SetRenderDrawColor(sdl_context.renderer, 0, 0, 0, 255);
         SDL_RenderClear(sdl_context.renderer);
 
-        SDL_FRect rect = { 200, 100, 400, 400 };
-        SDL_SetRenderDrawColor(sdl_context.renderer, 255, 0, 0, 255);
-        SDL_RenderFillRect(sdl_context.renderer, &rect);
+        /* SDL_Render */
+        sdl_render_one_line(sdl_context.renderer, font_texture, &font_info, font_scale, "Hello, world!", packed_chars);
 
         SDL_RenderPresent(sdl_context.renderer);
     }
 
-    TTF_Quit();
+    free(fontdata);
+
+    SDL_DestroySurface(font_surface);
+
+    /* TTF_Quit(); */
     deinit_sdl(&sdl_context);
 
     return 0;

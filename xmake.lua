@@ -18,12 +18,14 @@ add_cxxflags(
   "-pedantic")
 
 add_requires("libsdl3", {system = false})
-add_requires("libsdl3_ttf", {system = false})
+-- add_requires("libsdl3_ttf", {system = false})
+add_requires("stb", {system = false})
 
 target("libui")
   set_kind("binary")
   add_files("src/*.c")
   add_packages("libsdl3")
-  add_packages("libsdl3_ttf")
+  -- add_packages("libsdl3_ttf")
+  add_packages("stb")
 target_end()
 
