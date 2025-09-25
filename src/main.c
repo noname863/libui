@@ -209,6 +209,11 @@ void sdl_render_one_line(SDL_Renderer* renderer, SDL_Texture* font_texture,
     float cursor_x = 0;
     float cursor_y = 40;
 
+    // 4 vertecies and 6 indicies per letter
+    void* vert_buffer = malloc(len * (sizeof(SDL_Vertex) * 4 + sizeof(int) * 6));
+    SDL_Vertex* vertecies = vert_buffer;
+    int* indices = (int*)(((char*)vert_buffer) + (len * sizeof(SDL_Vertex) * 4));
+
     for (; i < len; ++i)
     {
         int char_idx = text[i] - 32;
@@ -216,6 +221,11 @@ void sdl_render_one_line(SDL_Renderer* renderer, SDL_Texture* font_texture,
         stbtt_aligned_quad res;
         stbtt_GetPackedQuad(packed_chars, 512, 512, char_idx, &cursor_x, &cursor_y, &res, 0);
         
+        if (i > 0)
+        {
+            cursor_x += font_scale * (float)(stbtt_GetCodepointKernAdvance(font_info, text[i], text[i - 1]));
+        }
+
         SDL_FRect dest_rect;
         dest_rect.x = res.x0;
         dest_rect.y = res.y0;
@@ -228,19 +238,55 @@ void sdl_render_one_line(SDL_Renderer* renderer, SDL_Texture* font_texture,
         texture_rect.w = (res.s1 - res.s0) * 512;
         texture_rect.h = (res.t1 - res.t0) * 512;
 
-        if (i > 0)
-        {
-            cursor_x += font_scale * (float)(stbtt_GetCodepointKernAdvance(font_info, text[i], text[i - 1]));
-        }
+        SDL_Vertex* vertex = vertecies + i * 4;
+        vertex[0].position.x = res.x0;
+        vertex[0].position.y = res.y0;
+        vertex[0].tex_coord.x = res.s0;
+        vertex[0].tex_coord.y = res.t0;
+
+        vertex[1].position.x = res.x0;
+        vertex[1].position.y = res.y1;
+        vertex[1].tex_coord.x = res.s0;
+        vertex[1].tex_coord.y = res.t1;
+
+        vertex[2].position.x = res.x1;
+        vertex[2].position.y = res.y0;
+        vertex[2].tex_coord.x = res.s1;
+        vertex[2].tex_coord.y = res.t0;
+
+        vertex[3].position.x = res.x1;
+        vertex[3].position.y = res.y1;
+        vertex[3].tex_coord.x = res.s1;
+        vertex[3].tex_coord.y = res.t1;
+
+        SDL_FColor white;
+        white.r = 1.0f;
+        white.g = 1.0f;
+        white.b = 1.0f;
+        white.a = 1.0f;
+        vertex[0].color = vertex[1].color = vertex[2].color = vertex[3].color = white;
+
+        int* index = indices + i * 6;
+        index[0] = i * 4;
+        index[1] = i * 4 + 1;
+        index[2] = i * 4 + 2;
+        index[3] = i * 4 + 1;
+        index[4] = i * 4 + 3;
+        index[5] = i * 4 + 2;
 
         /*
         Ideally, we would gather mesh with ferticies and uvs to render everything
         But for now, using sdl
         */
 
-        SDL_RenderTexture(renderer, font_texture, &texture_rect, &dest_rect);
+        /* SDL_RenderTexture(renderer, font_texture, &texture_rect, &dest_rect); */
     }
-   
+    if (!SDL_RenderGeometry(renderer, font_texture, vertecies, len * 4, indices, len * 6))
+    {
+        puts("Failed to draw text");
+    }
+
+    free(vert_buffer);
 }
 
 int main(int argc, char** argv)
